@@ -11,6 +11,7 @@ import type {
 import { parseBotMemoryFacts } from '../../shared/bot-memory-lines'
 import { botMemorySourcesOf } from '../../shared/bots/bot-memory-source'
 import { localBotHomeFilesystem } from './bot-home'
+import { botMemoryEditorSave } from './bot-memory-editor-save'
 import { createBotMemoryRecord } from './bot-memory-record'
 import { createBotTurnContext } from './bot-turn-context'
 
@@ -183,6 +184,14 @@ function bot(memory: string) {
         fact,
         sessionId ? { kind: 'bot', sessionId } : { kind: 'owner' }
       ),
+    /** The owner's save of `path` from an editor tab, as the host's file save runs it. */
+    editorSave: (path: string) =>
+      botMemoryEditorSave(path, {
+        bots: () => [{ id: 'bot-1', folder: 'scout' }],
+        botsRoot: () => dirname(FOLDER),
+        fs,
+        record
+      }),
     onReplace: (run: () => void) => (beforeReplace = run),
     failReplaces: (count: number) => (failing = count)
   }
@@ -446,6 +455,29 @@ describe('two conversations writing one MEMORY.md', () => {
       '# Memory\n- 2026-11-06 reviews want two approvals\n- 2026-11-01 owner fact\n'
     )
     expect(await forget('releases go out Tuesdays')).toBe(false)
+  })
+
+  it('keeps out a line the owner deleted by hand and saved from the editor', async () => {
+    const { conversation, editorSave, read, write } = bot(
+      `# Memory\n${TUESDAY}\n- 2026-11-01 owner fact\n`
+    )
+    const chat = conversation('chat')
+    await chat.started()
+    await chat.ended(said('hi'))
+    const saved = await editorSave(MEMORY)
+    write(OLD)
+    saved?.(OLD)
+    await chat.started()
+    await chat.ended(said('anything new?'))
+
+    expect(read()).toBe(OLD)
+  })
+
+  it('leaves a save of any other file unrecorded', async () => {
+    const { editorSave } = bot(OLD)
+
+    expect(await editorSave(SOUL)).toBeNull()
+    expect(await editorSave('/home/me/notes/MEMORY.md')).toBeNull()
   })
 
   it('a Forget whose write keeps losing fails and leaves the fact recorded', async () => {
